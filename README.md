@@ -91,3 +91,7 @@ The server now checks whether `AUTH_DIR` is writable. If the Render disk path
 is unavailable, it falls back to `/tmp/whatsapp-auth` so the web service can
 start. `/tmp` is temporary: WhatsApp pairing may need to be repeated after a
 restart unless a writable persistent disk is attached.
+
+
+## V3 düzəlişi
+Baileys ESM export uyğunluğu düzəldildi: server artıq socket factory-ni default və ya named export-dan tapır. Bu, `makeWASocket is not a function` xətasını aradan qaldırmaq üçündür. `WEB_DIR`-ə uyğun catch-all route da düzəldildi.

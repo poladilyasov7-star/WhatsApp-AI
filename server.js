@@ -5,11 +5,25 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import pino from 'pino';
 import QRCode from 'qrcode';
-import makeWASocket, {
-  DisconnectReason,
-  fetchLatestBaileysVersion,
-  useMultiFileAuthState
-} from '@whiskeysockets/baileys';
+import * as baileys from '@whiskeysockets/baileys';
+
+// Baileys export shape differs between package builds. Resolve the socket
+// factory from either ESM default or named export to avoid
+// "makeWASocket is not a function" at runtime.
+const makeWASocket =
+  (typeof baileys.default === 'function' && baileys.default) ||
+  (typeof baileys.makeWASocket === 'function' && baileys.makeWASocket) ||
+  (typeof baileys.default?.default === 'function' && baileys.default.default);
+const DisconnectReason = baileys.DisconnectReason;
+const fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion;
+const useMultiFileAuthState = baileys.useMultiFileAuthState;
+
+if (typeof makeWASocket !== 'function') {
+  throw new Error('Baileys socket factory tapılmadı. Paket versiyasını və ESM export-larını yoxlayın.');
+}
+if (typeof useMultiFileAuthState !== 'function') {
+  throw new Error('Baileys useMultiFileAuthState funksiyası tapılmadı.');
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -211,7 +225,7 @@ app.post('/api/logout', authorized, async (_req, res) => {
   } catch (error) { res.status(500).json({ error: error.message }); }
 });
 app.get('/api/config', authorized, (_req, res) => res.json({ prompt: systemPrompt }));
-app.get('*', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+app.get('*', (_req, res) => res.sendFile(path.join(WEB_DIR, 'index.html')));
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`WhatsApp AI server listening on ${PORT}`);
