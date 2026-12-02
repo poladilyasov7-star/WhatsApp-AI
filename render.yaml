@@ -1,28 +1,26 @@
 services:
   - type: web
-    name: varodix
+    name: whatsapp-ai
     runtime: node
     plan: starter
     buildCommand: npm install
     startCommand: npm start
+    healthCheckPath: /api/health
     disk:
-      name: varodix-data
-      mountPath: /opt/render/project/src/data
+      name: whatsapp-ai-data
+      mountPath: /var/data
       sizeGB: 1
     envVars:
       - key: NODE_VERSION
-        value: 22.16.0
-      - key: NODE_ENV
-        value: production
-      - key: COOKIE_SECURE
-        value: "true"
-      - key: SESSION_SECRET
-        generateValue: true
-      - key: ADMIN_USERNAME
+        value: 20
+      - key: AUTH_DIR
+        value: /var/data/whatsapp-auth
+      - key: DATA_DIR
+        value: /var/data
+      - key: GROQ_API_KEY
         sync: false
       - key: ADMIN_PASSWORD
-        sync: false
-      - key: USER_USERNAME
-        sync: false
-      - key: USER_PASSWORD
-        sync: false
+        sync: false      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: AI_ENABLED
+        value: "true"
