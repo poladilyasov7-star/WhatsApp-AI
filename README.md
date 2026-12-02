@@ -1,1 +1,79 @@
-# WhatsApp-AI
+# WhatsApp AI
+
+Groq API ilə daxil olan WhatsApp şəxsi mesajlarına avtomatik cavab verən Node.js layihəsi. Dashboard mobil uyğun hazırlanıb.
+
+> **Vacib xəbərdarlıq:** Bu layihə QR bağlantısı üçün Baileys adlı qeyri-rəsmi WhatsApp Web kitabxanasından istifadə edir. Bu, WhatsApp/Meta tərəfindən rəsmi API deyil. Hesabın məhdudlaşdırılması və sessiyanın istənilən vaxt qırılması riski var. İstifadə etməzdən əvvəl WhatsApp şərtlərini yoxla. Rəsmi və daha etibarlı inteqrasiya üçün WhatsApp Business Cloud API istifadə et (onda QR skan edilmir).
+
+## Lokal işə salmaq
+
+1. Node.js 20 və ya daha yenisini quraşdır.
+2. Bu qovluqda terminal aç:
+   ```bash
+   npm install
+   ```
+3. `.env.example` faylını `.env` adı ilə kopyala və dəyərləri doldur:
+   - `GROQ_API_KEY`: Groq Console-dan yaratdığın API açarı.
+   - `ADMIN_PASSWORD`: dashboard üçün güclü şifrə.
+   - `SESSION_SECRET`: uzun, təsadüfi mətn.
+   - `AUTH_DIR`: WhatsApp sessiya qovluğunun yolu.
+4. Serveri başlat:
+   ```bash
+   npm start
+   ```
+5. Brauzerdə `http://localhost:3000` aç, admin şifrəsini daxil et.
+6. Dashboard-da QR görünəndə WhatsApp → Parametrlər → Qoşulmuş cihazlar → Cihaz qoş bölməsindən skan et.
+
+## GitHub-a yükləmək
+
+1. GitHub-da yeni, boş repository yarat.
+2. `.env` faylını heç vaxt GitHub-a yükləmə. `.gitignore` onu qoruyur.
+3. Layihə qovluğunda:
+   ```bash
+   git init
+   git add .
+   git commit -m "Initial WhatsApp AI project"
+   git branch -M main
+   git remote add origin https://github.com/USERNAME/REPOSITORY.git
+   git push -u origin main
+   ```
+   `USERNAME` və `REPOSITORY` hissələrini öz GitHub məlumatlarınla dəyiş.
+
+## Render-də yayımlamaq
+
+**Vacib:** WhatsApp sessiyasının server restartından sonra itməməsi üçün Render-də persistent disk lazımdır. `render.yaml` disk konfiqurasiyası ilə nümunə verir. Disk istifadə etmək üçün uyğun ödənişli Render planı tələb oluna bilər; pulsuz instansiya 24/7 zəmanəti vermir.
+
+1. Render hesabında **New → Blueprint** seç və GitHub repository-ni bağla. Alternativ olaraq **New → Web Service** seç.
+2. Web Service parametrləri:
+   - Runtime: Node
+   - Build Command: `npm install`
+   - Start Command: `npm start`
+   - Health Check Path: `/api/health`
+3. Persistent Disk yarat:
+   - Mount Path: `/var/data`
+   - `AUTH_DIR=/var/data/whatsapp-auth`
+4. Environment Variables əlavə et:
+   - `GROQ_API_KEY` = Groq API açarın
+   - `ADMIN_PASSWORD` = güclü dashboard şifrən
+   - `SESSION_SECRET` = uzun təsadüfi mətn
+   - `GROQ_MODEL` = `llama-3.3-70b-versatile`
+   - `AI_ENABLED` = `true`
+   - `AUTH_DIR` = `/var/data/whatsapp-auth`
+5. Deploy tamamlandıqdan sonra Render URL-ni aç, admin şifrəsi ilə daxil ol və QR kodu skan et.
+
+## Dashboard funksiyaları
+
+- WhatsApp bağlantı statusu və QR kodu
+- Groq API mövcudluğu və model adı
+- AI cavablarını aktiv/deaktiv etmək
+- AI system prompt-u dəyişmək
+- Cari server sessiyasının mesaj tarixçəsi
+- WhatsApp sessiyasından çıxış
+
+## Təhlükəsizlik və məhdudiyyətlər
+
+- `.env`, API açarları və WhatsApp auth fayllarını GitHub-a yükləmə.
+- Dashboard parolunu güclü seç və HTTPS Render URL-dən istifadə et.
+- Mesaj tarixçəsi hazırda yaddaşda saxlanır; server yenidən başladıqda tarixçə silinir.
+- AI yalnız mətn mesajlarına cavab verir; qrup söhbətləri, statuslar və media faylları cavablandırılmır.
+- Bu versiya gələn şəxsi mesajlara cavab verir. Spam göndərmək və ya icazəsiz kütləvi mesajlaşma üçün nəzərdə tutulmayıb.
+- WhatsApp Web protokolu dəyişərsə, kitabxana yeniləməsi lazım ola bilər.
