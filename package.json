@@ -1,20 +1,23 @@
 {
-  "name": "whatsapp-ai",
+  "name": "varodix-private-archive",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": {
-    "node": ">=20"
-  },
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js"
   },
+  "engines": {
+    "node": "22.x"
+  },
   "dependencies": {
-    "@whiskeysockets/baileys": "6.7.18",
+    "better-sqlite3": "^11.10.0",
+    "connect-sqlite3": "^0.9.16",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "pino": "^9.6.0",
-    "qrcode": "^1.5.4"
+    "express-session": "^1.18.1",
+    "helmet": "^8.0.0",
+    "multer": "^2.0.0",
+    "express-rate-limit": "^7.5.0"
   }
 }
