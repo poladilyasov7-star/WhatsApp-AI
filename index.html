@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090d0b" />
+  <title>WhatsApp AI — Dashboard</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#"><span class="brand-mark">W</span><span>WhatsApp <b>AI</b></span></a>
+      <div class="workspace-label">İŞ SAHƏSİ</div>
+      <nav>
+        <a class="nav-link active" href="#dashboard"><span>▦</span> Dashboard</a>
+        <a class="nav-link" href="#connection"><span>⌁</span> WhatsApp bağlantısı</a>
+        <a class="nav-link" href="#messages"><span>▤</span> Mesajlar</a>
+        <a class="nav-link" href="#ai-settings"><span>✧</span> AI parametrləri</a>
+        <a class="nav-link" href="#settings"><span>⚙</span> Tənzimləmələr</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="server-status"><i></i><span>Panel hazırdır</span></div>
+        <div class="profile"><div class="avatar">WA</div><div><strong>Administrator</strong><small>İdarəçi hesabı</small></div><span class="dots">···</span></div>
+      </div>
+    </aside>
+
+    <main class="main" id="dashboard">
+      <header class="topbar">
+        <button class="menu-btn" id="menuBtn" aria-label="Menyunu aç">☰</button>
+        <div><div class="eyebrow">İDARƏETMƏ PANELİ</div><h1>Dashboard</h1></div>
+        <div class="top-actions"><span class="live-pill"><i></i> Sistem aktivdir</span><button class="icon-btn" title="Bildirişlər">♧</button></div>
+      </header>
+
+      <section class="welcome">
+        <div><div class="eyebrow green">WHATSAPP AI ASSISTANT</div><h2>Salam! Xoş gəlmisən 👋</h2><p>Botunun vəziyyətini buradan idarə edə bilərsən.</p></div>
+        <div class="date-chip" id="dateLabel">Bugün</div>
+      </section>
+
+      <section class="stats-grid">
+        <article class="stat-card"><div class="stat-top"><span>Ümumi mesajlar</span><span class="stat-icon">▤</span></div><strong>0</strong><small>Bu gün qəbul edilən</small></article>
+        <article class="stat-card"><div class="stat-top"><span>AI cavabları</span><span class="stat-icon">✧</span></div><strong>0</strong><small>Avtomatik cavablandırılıb</small></article>
+        <article class="stat-card"><div class="stat-top"><span>WhatsApp statusu</span><span class="stat-icon">⌁</span></div><strong class="status-text">Bağlı deyil</strong><small>Hesab qoşulmayıb</small></article>
+        <article class="stat-card"><div class="stat-top"><span>AI mühərriki</span><span class="stat-icon">◈</span></div><strong class="status-text">Hazır deyil</strong><small>Groq API gözlənilir</small></article>
+      </section>
+
+      <section class="content-grid">
+        <article class="panel connection-panel" id="connection">
+          <div class="panel-heading"><div><div class="eyebrow">BAĞLANTI</div><h3>WhatsApp bağlantısı</h3></div><span class="tag muted">OFFLINE</span></div>
+          <div class="connection-body">
+            <div class="wa-symbol">W</div>
+            <div class="connection-copy"><strong>WhatsApp hesabı qoşulmayıb</strong><p>QR kod vasitəsilə hesabını bağladıqdan sonra bot mesajları qəbul edə biləcək.</p></div>
+          </div>
+          <div class="qr-placeholder"><div class="qr-inner"><span class="qr-corner tl"></span><span class="qr-corner tr"></span><span class="qr-corner bl"></span><span class="qr-center">W</span><div class="qr-caption">QR kod burada görünəcək</div></div></div>
+          <button class="primary-btn" id="connectBtn"><span>⌁</span> WhatsApp-ı qoş</button>
+          <p class="hint">QR bağlantısı backend inteqrasiyasından sonra aktiv olacaq.</p>
+        </article>
+
+        <div class="right-column">
+          <article class="panel ai-panel" id="ai-settings">
+            <div class="panel-heading"><div><div class="eyebrow">SÜNİ İNTELLEKT</div><h3>AI köməkçi</h3></div><span class="tag warning" id="aiState">DEAKTİV</span></div>
+            <div class="ai-orb">✧</div>
+            <h4>Groq AI Assistant</h4><p class="muted-text">Mesajları analiz edib avtomatik cavablandıran ağıllı köməkçi.</p>
+            <div class="toggle-row"><span>AI cavabları</span><label class="switch"><input type="checkbox" id="aiToggle"><span></span></label></div>
+            <div class="mini-info"><span>Model</span><b>Llama — inteqrasiya gözlənilir</b></div>
+            <div class="mini-info"><span>API statusu</span><b class="orange">Konfiqurasiya edilməyib</b></div>
+          </article>
+          <article class="panel quick-panel" id="settings">
+            <div class="panel-heading"><div><div class="eyebrow">SÜRƏTLİ KEÇİD</div><h3>Parametrlər</h3></div></div>
+            <a class="setting-link" href="#ai-settings"><span class="setting-icon">✧</span><span><b>AI parametrləri</b><small>Model və cavab tərzi</small></span><span class="arrow">›</span></a>
+            <a class="setting-link" href="#connection"><span class="setting-icon">⌁</span><span><b>WhatsApp bağlantısı</b><small>QR kod və sessiya</small></span><span class="arrow">›</span></a>
+            <a class="setting-link" href="#messages"><span class="setting-icon">▤</span><span><b>Mesaj tarixçəsi</b><small>Son söhbətlər</small></span><span class="arrow">›</span></a>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel messages-panel" id="messages">
+        <div class="panel-heading"><div><div class="eyebrow">SON FƏALİYYƏT</div><h3>Son mesajlar</h3></div><span class="tag muted">0 MESAJ</span></div>
+        <div class="empty-state"><div class="empty-icon">▤</div><strong>Hələ mesaj yoxdur</strong><p>WhatsApp hesabı qoşulduqdan sonra mesajlar burada görünəcək.</p></div>
+      </section>
+      <footer>© 2026 WhatsApp AI <span>İdarəetmə paneli · v1.0</span></footer>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>
