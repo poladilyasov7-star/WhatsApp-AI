@@ -77,3 +77,17 @@ Groq API ilə daxil olan WhatsApp şəxsi mesajlarına avtomatik cavab verən No
 - AI yalnız mətn mesajlarına cavab verir; qrup söhbətləri, statuslar və media faylları cavablandırılmır.
 - Bu versiya gələn şəxsi mesajlara cavab verir. Spam göndərmək və ya icazəsiz kütləvi mesajlaşma üçün nəzərdə tutulmayıb.
 - WhatsApp Web protokolu dəyişərsə, kitabxana yeniləməsi lazım ola bilər.
+
+
+## Render deployment note (fixed package layout)
+
+The ZIP archive has `server.js`, `package.json`, and the `public/` folder at its root.
+When uploading to GitHub, upload the *contents* of this project folder into the
+repository root (do not create an extra nested `whatsapp-ai-full/` directory).
+In Render, leave Root Directory empty. Use `npm install` as Build Command and
+`npm start` as Start Command.
+
+The server now checks whether `AUTH_DIR` is writable. If the Render disk path
+is unavailable, it falls back to `/tmp/whatsapp-auth` so the web service can
+start. `/tmp` is temporary: WhatsApp pairing may need to be repeated after a
+restart unless a writable persistent disk is attached.

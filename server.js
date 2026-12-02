@@ -15,7 +15,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
-const AUTH_DIR = process.env.AUTH_DIR || path.join(__dirname, 'data', 'whatsapp-auth');
+// Use the persistent disk when available; fall back to /tmp on instances
+// where the configured disk path is not mounted or writable.
+let AUTH_DIR = process.env.AUTH_DIR || '/var/data/whatsapp-auth';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const GROQ_MODEL = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
 
@@ -115,7 +117,16 @@ async function handleIncoming(msg) {
 }
 
 async function startWhatsApp() {
-  fs.mkdirSync(AUTH_DIR, { recursive: true });
+  try {
+    fs.mkdirSync(AUTH_DIR, { recursive: true });
+    fs.accessSync(AUTH_DIR, fs.constants.R_OK | fs.constants.W_OK);
+  } catch (storageError) {
+    const fallbackDir = '/tmp/whatsapp-auth';
+    console.warn(`Cannot use AUTH_DIR=${AUTH_DIR}: ${storageError.message}`);
+    console.warn(`Using ${fallbackDir} for this instance. Session data may be lost after restart.`);
+    AUTH_DIR = fallbackDir;
+    fs.mkdirSync(AUTH_DIR, { recursive: true });
+  }
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   let version;
   try { ({ version } = await fetchLatestBaileysVersion()); } catch { version = undefined; }
