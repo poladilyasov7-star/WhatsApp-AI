@@ -22,7 +22,15 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const GROQ_MODEL = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
 
 app.use(express.json({ limit: '1mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+
+// Support both GitHub layouts: frontend files in /public or directly beside server.js.
+// Only serve the three public frontend files; never expose server.js or environment files.
+const WEB_DIR = fs.existsSync(path.join(__dirname, 'public', 'index.html'))
+  ? path.join(__dirname, 'public')
+  : __dirname;
+app.get('/', (_req, res) => res.sendFile(path.join(WEB_DIR, 'index.html')));
+app.get('/app.js', (_req, res) => res.sendFile(path.join(WEB_DIR, 'app.js')));
+app.get('/style.css', (_req, res) => res.sendFile(path.join(WEB_DIR, 'style.css')));
 
 let sock = null;
 let qrDataUrl = null;
