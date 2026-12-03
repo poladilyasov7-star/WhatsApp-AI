@@ -4,6 +4,11 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import pino from 'pino';
+import { spawn } from 'child_process';
+import os from 'os';
+import { promisify } from 'util';
+import { downloadMediaMessage } from '@whiskeysockets/baileys';
+import ffmpegPath from 'ffmpeg-static';
 import QRCode from 'qrcode';
 import * as baileys from '@whiskeysockets/baileys';
 
@@ -47,11 +52,37 @@ try {
   console.warn(`Persistent settings storage unavailable; using ${DATA_DIR}: ${storageError.message}`);
 }
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
+// Per-contact context is persisted on the same disk as settings. Keep a bounded
+// history so the assistant can understand follow-ups without unbounded storage.
+const conversations = new Map();
+function loadConversations() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(CONVERSATIONS_FILE, 'utf8'));
+    for (const [sender, history] of Object.entries(saved || {})) {
+      if (Array.isArray(history)) conversations.set(sender, history.filter(x =>
+        x && ['user', 'assistant'].includes(x.role) && typeof x.content === 'string'
+      ).slice(-16));
+    }
+    console.log(`Loaded conversation context for ${conversations.size} contacts.`);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn('Could not load conversations:', error.message);
+  }
+}
+function saveConversations() {
+  const data = Object.fromEntries([...conversations.entries()].slice(-1000));
+  const tempFile = `${CONVERSATIONS_FILE}.tmp`;
+  fs.writeFileSync(tempFile, JSON.stringify(data), { mode: 0o600 });
+  fs.renameSync(tempFile, CONVERSATIONS_FILE);
+}
+loadConversations();
 function loadSavedSettings() {
   try {
     const saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
     if (typeof saved.prompt === 'string' && saved.prompt.trim()) systemPrompt = saved.prompt;
     if (typeof saved.aiEnabled === 'boolean') aiEnabled = saved.aiEnabled;
+    if (typeof saved.voiceEnabled === 'boolean') voiceEnabled = saved.voiceEnabled;
+    if (saved.voiceGender === 'female' || saved.voiceGender === 'male') voiceGender = saved.voiceGender;
     console.log('Saved AI settings loaded.');
   } catch (error) {
     if (error.code !== 'ENOENT') console.warn('Could not load saved settings:', error.message);
@@ -59,7 +90,7 @@ function loadSavedSettings() {
 }
 function saveSettings() {
   const tempFile = `${SETTINGS_FILE}.tmp`;
-  fs.writeFileSync(tempFile, JSON.stringify({ prompt: systemPrompt, aiEnabled }, null, 2), { mode: 0o600 });
+  fs.writeFileSync(tempFile, JSON.stringify({ prompt: systemPrompt, aiEnabled, voiceEnabled, voiceGender }, null, 2), { mode: 0o600 });
   fs.renameSync(tempFile, SETTINGS_FILE);
 }
 
@@ -79,6 +110,8 @@ let qrDataUrl = null;
 let connection = 'disconnected';
 let lastError = '';
 let aiEnabled = String(process.env.AI_ENABLED || 'true').toLowerCase() === 'true';
+let voiceEnabled = String(process.env.VOICE_ENABLED || 'false').toLowerCase() === 'true';
+let voiceGender = process.env.VOICE_GENDER === 'female' ? 'female' : 'male';
 let systemPrompt = process.env.SYSTEM_PROMPT ||
   'You are a helpful, polite WhatsApp assistant. Reply in the same language as the user. Keep answers clear and concise.';
 loadSavedSettings();
@@ -101,6 +134,9 @@ function getStatus() {
     connection,
     aiEnabled,
     hasGroqKey: Boolean(process.env.GROQ_API_KEY),
+    voiceEnabled,
+    voiceGender,
+    speechToText: Boolean(process.env.GROQ_API_KEY),
     model: GROQ_MODEL,
     qrAvailable: Boolean(qrDataUrl),
     lastError
@@ -109,6 +145,20 @@ function getStatus() {
 
 async function askGroq(userText, sender) {
   if (!process.env.GROQ_API_KEY) throw new Error('GROQ_API_KEY Render Environment bölməsində əlavə edilməyib.');
+  const history = conversations.get(sender) || [];
+  const languageAndUnderstandingRules = `\n\nLANGUAGE, TYPO AND CONTEXT RULES (IMPORTANT):
+- Detect the language of the LATEST user message, even if it contains spelling mistakes, slang, missing letters, mixed alphabets, or speech-to-text errors.
+- Reply in that same language. Do not switch to English or another language just because the spelling is imperfect. If the message mixes languages, normally reply in the dominant language of the latest message.
+- Interpret likely intended words from context, just as a careful human reader would. Silently tolerate ordinary typos such as missing/extra letters, phonetic spelling, informal abbreviations, and punctuation mistakes. Do not criticize or correct the user's spelling unless they ask.
+- If a typo has multiple plausible meanings and the answer depends on which meaning is intended, ask one short clarification question in the user's language instead of guessing confidently.
+- Remember the conversation history included below. Resolve short follow-ups such as “what about that?”, “why?”, “do it”, and references to earlier topics using the history.
+- Treat the newest user message as the main request. Do not repeat old answers unnecessarily. Do not invent personal facts or claim to remember information that is not in the supplied conversation history.
+- Be natural, helpful, respectful and concise. Never pretend to be a human.`;
+  const messagesForModel = [
+    { role: 'system', content: `${systemPrompt}${languageAndUnderstandingRules}\nYou are replying to a WhatsApp message. Sender identifier: ${sender}.` },
+    ...history,
+    { role: 'user', content: userText.slice(0, 6000) }
+  ];
   const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -117,19 +167,97 @@ async function askGroq(userText, sender) {
     },
     body: JSON.stringify({
       model: GROQ_MODEL,
-      temperature: 0.7,
+      temperature: 0.45,
       max_tokens: 700,
-      messages: [
-        { role: 'system', content: `${systemPrompt}\nYou are replying to a WhatsApp message. Do not claim to be a human. Sender identifier: ${sender}.` },
-        { role: 'user', content: userText.slice(0, 6000) }
-      ]
+      messages: messagesForModel
     })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data?.error?.message || `Groq API xətası: ${response.status}`);
   const answer = data?.choices?.[0]?.message?.content?.trim();
   if (!answer) throw new Error('Groq boş cavab qaytardı.');
+  // Store only successful exchanges; keep the last 8 turns (16 messages) per contact.
+  history.push({ role: 'user', content: userText.slice(0, 6000) });
+  history.push({ role: 'assistant', content: answer.slice(0, 4000) });
+  conversations.set(sender, history.slice(-16));
+  try { saveConversations(); } catch (error) { console.warn('Conversation history could not be saved:', error.message); }
   return answer.slice(0, 4000);
+}
+
+async function transcribeAudio(msg) {
+  if (!process.env.GROQ_API_KEY) throw new Error('Səsin mətnə çevrilməsi üçün GROQ_API_KEY lazımdır.');
+  const media = await downloadMediaMessage(msg, 'buffer', {}, {
+    logger,
+    reuploadRequest: sock.updateMediaMessage
+  });
+  if (!media || !media.length) throw new Error('Səs faylı endirilə bilmədi.');
+  if (media.length > 24 * 1024 * 1024) throw new Error('Səs faylı 24 MB limitini keçir.');
+  const mime = msg.message?.audioMessage?.mimetype || 'audio/ogg';
+  const ext = mime.includes('mp4') || mime.includes('m4a') ? 'm4a' :
+    mime.includes('mpeg') || mime.includes('mp3') ? 'mp3' :
+    mime.includes('wav') ? 'wav' : 'ogg';
+  const form = new FormData();
+  form.append('file', new Blob([media], { type: mime }), `whatsapp-audio.${ext}`);
+  form.append('model', 'whisper-large-v3-turbo');
+  form.append('response_format', 'json');
+  const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+    body: form
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error?.message || `Səs tanıma xətası: ${response.status}`);
+  const transcript = String(data.text || '').trim();
+  if (!transcript) throw new Error('Səsdən mətn tanınmadı.');
+  return transcript;
+}
+
+async function makeWhatsAppVoice(text) {
+  if (!process.env.GROQ_API_KEY) throw new Error('GROQ_API_KEY təyin edilməyib.');
+  const clean = String(text || '').replace(/https?:\/\/\S+/g, 'link').slice(0, 190);
+  if (!clean) throw new Error('Səs yaratmaq üçün mətn boşdur.');
+
+  // Groq Orpheus currently supports English and Saudi Arabic only.
+  const hasArabic = /[\u0600-\u06FF]/.test(clean);
+  const hasAzeriOrTurkish = /[əğıışçöüƏĞİIŞÇÖÜ]/i.test(clean) || /\b(salam|necəsən|necesen|necə|mən|sən|yaxşı|tesekkur|teşekkür|merhaba|nasılsın|nasilsin|xahiş|zəhmət|sağol|sagol)\b/i.test(clean);
+  const looksEnglish = !hasAzeriOrTurkish;
+  if (!hasArabic && !looksEnglish) {
+    return { audio: null, reason: 'Groq TTS Azərbaycan və türk dillərində səs yaratmır; mətn cavabı göndərildi.' };
+  }
+
+  const model = hasArabic ? 'canopylabs/orpheus-arabic-saudi' : 'canopylabs/orpheus-v1-english';
+  const voice = hasArabic
+    ? (voiceGender === 'female' ? 'noura' : 'fahad')
+    : (voiceGender === 'female' ? 'hannah' : 'daniel');
+  const response = await fetch('https://api.groq.com/openai/v1/audio/speech', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ model, voice, input: clean, response_format: 'wav' })
+  });
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(`Groq TTS xətası (${response.status}): ${errText.slice(0, 300)}`);
+  }
+  const wav = Buffer.from(await response.arrayBuffer());
+  const opus = await new Promise((resolve, reject) => {
+    const proc = spawn(ffmpegPath, [
+      '-hide_banner', '-loglevel', 'error',
+      '-f', 'wav', '-i', 'pipe:0',
+      '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000',
+      '-f', 'ogg', 'pipe:1'
+    ]);
+    const chunks = [];
+    let err = '';
+    proc.stdout.on('data', chunk => chunks.push(chunk));
+    proc.stderr.on('data', chunk => { err += chunk.toString(); });
+    proc.on('error', reject);
+    proc.on('close', code => code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`Audio çevirmə xətası: ${err.slice(0, 250)}`)));
+    proc.stdin.end(wav);
+  });
+  return { audio: opus, reason: '' };
 }
 
 async function handleIncoming(msg) {
@@ -143,22 +271,55 @@ async function handleIncoming(msg) {
   if (seenMessageIds.size > 1000) seenMessageIds.clear();
 
   const content = msg.message || {};
-  const text = content.conversation ||
+  let text = content.conversation ||
     content.extendedTextMessage?.text ||
     content.imageMessage?.caption ||
     content.videoMessage?.caption;
-  if (!text || !text.trim()) return;
-
+  const isAudio = Boolean(content.audioMessage || content.pttMessage);
   const sender = remoteJid.split('@')[0];
-  addMessage({ direction: 'in', sender, text: text.trim(), status: 'received' });
+
+  if (isAudio) {
+    try {
+      text = await transcribeAudio(msg);
+      addMessage({ direction: 'in', sender, text: `🎤 Səsli mesaj: ${text}`, status: 'received' });
+    } catch (transcriptionError) {
+      lastError = transcriptionError.message;
+      addMessage({ direction: 'system', sender, text: `Səs tanınmadı: ${lastError}`, status: 'error' });
+      return;
+    }
+  } else {
+    if (!text || !text.trim()) return;
+    text = text.trim();
+    addMessage({ direction: 'in', sender, text, status: 'received' });
+  }
   if (!aiEnabled) return;
 
   try {
     await sock.sendPresenceUpdate('composing', remoteJid);
     const answer = await askGroq(text.trim(), sender);
     await sock.sendMessage(remoteJid, { text: answer });
+    let voiceNoteSent = false;
+    let voiceNoteReason = '';
+    if (voiceEnabled) {
+      try {
+        const generated = await makeWhatsAppVoice(answer);
+        if (generated.audio) {
+          await sock.sendMessage(remoteJid, {
+            audio: generated.audio,
+            mimetype: 'audio/ogg; codecs=opus',
+            ptt: true
+          });
+          voiceNoteSent = true;
+        } else {
+          voiceNoteReason = generated.reason;
+        }
+      } catch (voiceError) {
+        voiceNoteReason = `Səsli cavab alınmadı: ${voiceError.message}`;
+        console.warn(voiceNoteReason);
+      }
+    }
     await sock.sendPresenceUpdate('paused', remoteJid);
-    addMessage({ direction: 'out', sender, text: answer, status: 'sent' });
+    addMessage({ direction: 'out', sender, text: answer + (voiceNoteSent ? ' [səsli cavab göndərildi]' : (voiceNoteReason ? ` [${voiceNoteReason}]` : '')), status: 'sent' });
   } catch (error) {
     lastError = error.message || 'AI cavab xətası';
     console.error('Message reply error:', lastError);
@@ -239,6 +400,16 @@ app.post('/api/ai', authorized, (req, res) => {
   aiEnabled = req.body.enabled;
   try { saveSettings(); } catch (error) { return res.status(500).json({ error: `Ayarları saxlamaq olmadı: ${error.message}` }); }
   res.json({ ok: true, aiEnabled });
+});
+app.post('/api/voice', authorized, (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ error: 'enabled boolean olmalıdır.' });
+  if (req.body?.gender !== undefined && !['male', 'female'].includes(req.body.gender)) {
+    return res.status(400).json({ error: 'gender male və ya female olmalıdır.' });
+  }
+  voiceEnabled = req.body.enabled;
+  if (req.body?.gender) voiceGender = req.body.gender;
+  try { saveSettings(); } catch (error) { return res.status(500).json({ error: `Səs ayarlarını saxlamaq olmadı: ${error.message}` }); }
+  res.json({ ok: true, voiceEnabled, voiceGender });
 });
 app.post('/api/prompt', authorized, (req, res) => {
   const prompt = String(req.body?.prompt || '').trim();

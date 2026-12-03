@@ -14,6 +14,7 @@ Groq API ilə daxil olan WhatsApp şəxsi mesajlarına avtomatik cavab verən No
 3. `.env.example` faylını `.env` adı ilə kopyala və dəyərləri doldur:
    - `GROQ_API_KEY`: Groq Console-dan yaratdığın API açarı.
    - `ADMIN_PASSWORD`: dashboard üçün güclü şifrə.
+   - `SESSION_SECRET`: uzun, təsadüfi mətn.
    - `AUTH_DIR`: WhatsApp sessiya qovluğunun yolu.
 4. Serveri başlat:
    ```bash
@@ -53,7 +54,8 @@ Groq API ilə daxil olan WhatsApp şəxsi mesajlarına avtomatik cavab verən No
 4. Environment Variables əlavə et:
    - `GROQ_API_KEY` = Groq API açarın
    - `ADMIN_PASSWORD` = güclü dashboard şifrən
-   - `GROQ_MODEL` = `openai/gpt-oss-120b`
+   - `SESSION_SECRET` = uzun təsadüfi mətn
+   - `GROQ_MODEL` = `llama-3.3-70b-versatile`
    - `AI_ENABLED` = `true`
    - `AUTH_DIR` = `/var/data/whatsapp-auth`
 5. Deploy tamamlandıqdan sonra Render URL-ni aç, admin şifrəsi ilə daxil ol və QR kodu skan et.
@@ -102,21 +104,28 @@ Dashboard-da “Təlimatı yadda saxla” seçildikdə təlimat serverdə `setti
 Render Environment: `DATA_DIR=/var/data`, `AUTH_DIR=/var/data/whatsapp-auth`, `GROQ_MODEL=openai/gpt-oss-120b`.
 
 
-## V5 — Render konfiqurasiya sadələşdirilməsi
+## V6 — Səsli mesajlar
 
-Bu layihənin `server.js` faylı dörd login environment dəyişəni tələb etmir. Dashboard girişi üçün yalnız `ADMIN_PASSWORD` istifadə olunur. `SESSION_SECRET` bu layihənin hazırkı kodunda istifadə edilmədiyi üçün Render Blueprint-dən çıxarılıb.
+- Gələn WhatsApp audio/PTT mesajları Groq Whisper `whisper-large-v3-turbo` ilə mətnə çevrilir.
+- AI cavabı normal mətn kimi göndərilir.
+- Paneldə **AI səsli cavab göndərsin** aktiv edilərsə, Groq TTS cavabın audio versiyasını da göndərməyə çalışır.
+- Kişi/qadın səs seçimi və səsli cavabın aktiv/deaktiv ayarı paneldə yadda saxlanılır.
+- TTS səsli cavabı yalnız Groq-un hazırkı Orpheus modellərinin dəstəklədiyi ingilis və Səudiyyə ərəb dili üçün işləyir. Azərbaycan və türk dillərində mətn cavabı göndərilir, audio yaradılmır.
+- Səsli cavab üçün Groq TTS qiymətləndirməsi və hesab limitləri tətbiq oluna bilər; pulsuz olduğuna zəmanət yoxdur.
 
-Render-də Manual Web Service istifadə edirsənsə, Environment bölməsində bunları yarat:
-- `GROQ_API_KEY` — Groq Console-dan aldığın açar
-- `ADMIN_PASSWORD` — dashboard-a giriş üçün öz şifrən
-- `GROQ_MODEL` — `openai/gpt-oss-120b`
-- `AI_ENABLED` — `true`
-- `AUTH_DIR` — `/var/data/whatsapp-auth` (yalnız persistent disk qoşulubsa)
+### Render Environment
+Mövcud `GROQ_API_KEY` kifayətdir. İstəyə görə:
+- `VOICE_ENABLED=false` (paneldən aktiv edilə bilər)
+- `VOICE_GENDER=male` və ya `female`
 
 Build Command: `npm install`
 Start Command: `npm start`
-Health Check Path: `/api/health`
 
-GitHub-a ZIP-in içindəki faylları birbaşa repository-nin əsas qovluğuna yüklə. `server.js`, `package.json`, `render.yaml`, `index.html`, `app.js`, `style.css` eyni səviyyədə olmalıdır. Render Root Directory boş saxlanmalıdır.
+## V7 — Dil tanıma, yazı səhvləri və söhbət yaddaşı
 
-Əgər Render logunda yenə “Missing configuration ... four login environment variables” yazılırsa, bu ZIP-in içindəki `server.js` həmin mesajı yaratmır. Bu, Render-in başqa repository/branch/root directory və ya köhnə commit-i işə saldığını göstərir. Render Settings-də repository, branch və Root Directory-ni yoxla; son commit-in bu ZIP-dən yüklənmiş faylları ehtiva etdiyinə əmin ol.
+- AI son mesajın dilini avtomatik müəyyən edir və yazı səhvləri, danışıq dili, qısaltmalar olsa belə həmin dildə cavab verməyə çalışır.
+- Mesajın mənası bir neçə cür başa düşülə bilərsə, səhv təxmin etmək əvəzinə həmin dildə qısa dəqiqləşdirmə soruşur.
+- Hər WhatsApp nömrəsi üçün ayrıca söhbət konteksti saxlanılır. Son 8 sual-cavab (16 mesaj) növbəti cavablara kontekst kimi verilir.
+- Söhbət yaddaşı `DATA_DIR/conversations.json` faylında saxlanır. Render-də `/var/data` Persistent Disk qoşulubsa, deploy/restart zamanı qorunur.
+- Persistent Disk yoxdursa, tətbiq `/tmp` qovluğuna keçir; bu müvəqqəti yaddaşdır və server yenidən başladıqda silinə bilər. Həqiqi davamlı yaddaş üçün Render-də Persistent Disk və `DATA_DIR=/var/data` tələb olunur.
+- Söhbət mətnləri şəxsi məlumat ola bilər; server diskində saxlanılır. Bu faylı GitHub-a yükləməyin.
