@@ -131,9 +131,22 @@ Start Command: `npm start`
 - Söhbət mətnləri şəxsi məlumat ola bilər; server diskində saxlanılır. Bu faylı GitHub-a yükləməyin.
 
 
-## V8 media və səs funksiyaları
+## V9 media və səs funksiyaları
 
-- Azərbaycan dilində səsli cavab üçün Render Environment bölməsində `AZURE_SPEECH_KEY` və `AZURE_SPEECH_REGION` təyin edin. Açarı GitHub-a yükləməyin. Azure Speech Azərbaycan dili üçün `az-AZ-BabekNeural` (kişi) və `az-AZ-BanuNeural` (qadın) səslərini təqdim edir.
+- Səsli cavab `node-edge-tts` vasitəsilə Microsoft Edge-in onlayn TTS xidmətindən yaradılır; ayrıca API açarı tələb etmir. Azərbaycan dili üçün `az-AZ-BabekNeural` (kişi) və `az-AZ-BanuNeural` (qadın) səsləri seçilir. Xidmət üçüncü tərəf API açarı olmadan işləsə də, Microsoft xidmətində dəyişiklik və ya limitlər ola bilər.
 - Şəkil analizi Groq Vision `qwen/qwen3.8-27b` modeli ilə aparılır.
 - Video analizi videodan maksimum 3 kadr götürür; video səsi bu versiyada analiz edilmir.
 - WhatsApp qrup zənginə qoşulma bu layihədə dəstəklənmir.
+
+
+## V10.1 — Pulsuz loqo yaratma və şəkil redaktəsi
+
+- Şəkil yaratma və mövcud şəkli redaktə etmə AI Horde-un könüllü hesablama şəbəkəsi ilə işləyir.
+- Əlavə şəkil API açarı və Render Environment dəyişəni tələb olunmur.
+- WhatsApp-da `Mənə mavi rəngdə, ... adlı loqo hazırla` yazıldıqda şəkil yaradılır və söhbətə göndərilir.
+- Mövcud şəkli redaktə etmək üçün şəkli caption ilə göndər: `Bu loqonun rəngini dəyiş, fonu ağ et`.
+- Anonim sorğular ən aşağı növbə prioritetindədir; nəticə bir neçə dəqiqə çəkə, xidmət məşğul olanda gecikə və ya sorğu uğursuz ola bilər. Pulsuz və açarsız istifadə rahatlığı üçün bu kompromis var.
+- Nəticənin keyfiyyəti seçilən könüllü worker/modeldən asılıdır. Xüsusilə loqolarda yazıların hərf-hərf düzgün çıxmasına zəmanət yoxdur.
+- Şəkil sorğuları təhlükəsiz məzmun filtri ilə göndərilir. Groq açarı şəkil yaratmır; Groq yalnız söhbət və mövcud media analizində istifadə edilir.
+
+İstifadə: yeni loqo üçün mətn mesajı göndər; redaktə üçün şəkli və dəyişiklik göstərişini eyni WhatsApp mesajında caption kimi göndər. Render-də `POLLINATIONS_API_KEY`, `IMAGE_GEN_MODEL` və `IMAGE_EDIT_MODEL` artıq lazım deyil.

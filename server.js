@@ -9,6 +9,7 @@ import os from 'os';
 import { promisify } from 'util';
 import { downloadMediaMessage } from '@whiskeysockets/baileys';
 import ffmpegPath from 'ffmpeg-static';
+import { EdgeTTS } from 'node-edge-tts';
 import QRCode from 'qrcode';
 import * as baileys from '@whiskeysockets/baileys';
 
@@ -136,8 +137,10 @@ function getStatus() {
     hasGroqKey: Boolean(process.env.GROQ_API_KEY),
     voiceEnabled,
     voiceGender,
-    azureSpeechConfigured: Boolean(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION),
+    voiceProvider: 'Microsoft Edge TTS (açar tələb etmir)',
     visionConfigured: Boolean(process.env.GROQ_API_KEY),
+    imageGenerationConfigured: true,
+    imageProvider: 'AI Horde — pulsuz anonim növbə sistemi',
     speechToText: Boolean(process.env.GROQ_API_KEY),
     model: GROQ_MODEL,
     qrAvailable: Boolean(qrDataUrl),
@@ -219,49 +222,54 @@ async function makeWhatsAppVoice(text) {
   const clean = String(text || '').replace(/https?:\/\/\S+/g, 'link').slice(0, 900);
   if (!clean) throw new Error('Səs yaratmaq üçün mətn boşdur.');
 
-  // Azure Speech supports Azerbaijani neural voices. Configure the key and region
-  // in Render; never place credentials in the repository.
-  let audioBuffer;
-  if (process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION) {
-    const hasArabic = /[\u0600-\u06FF]/.test(clean);
-    const likelyEnglish = /^[\x00-\x7F]+$/.test(clean);
-    const locale = hasArabic ? 'ar-SA' : (likelyEnglish ? 'en-US' : 'az-AZ');
-    const voice = locale === 'az-AZ'
-      ? (voiceGender === 'female' ? 'az-AZ-BanuNeural' : 'az-AZ-BabekNeural')
-      : locale === 'ar-SA'
-        ? (voiceGender === 'female' ? 'ar-SA-ZariyahNeural' : 'ar-SA-HamedNeural')
-        : (voiceGender === 'female' ? 'en-US-JennyNeural' : 'en-US-GuyNeural');
-    const xmlEscape = value => value.replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[ch]));
-    const ssml = `<speak version="1.0" xml:lang="${locale}"><voice name="${voice}">${xmlEscape(clean)}</voice></speak>`;
-    const region = process.env.AZURE_SPEECH_REGION;
-    const response = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
-      method: 'POST',
-      headers: {
-        'Ocp-Apim-Subscription-Key': process.env.AZURE_SPEECH_KEY,
-        'Content-Type': 'application/ssml+xml',
-        'X-Microsoft-OutputFormat': 'riff-24khz-16bit-mono-pcm'
-      },
-      body: ssml
-    });
-    if (!response.ok) throw new Error(`Azure Speech TTS xətası (${response.status}): ${(await response.text().catch(() => '')).slice(0,250)}`);
-    audioBuffer = Buffer.from(await response.arrayBuffer());
-  } else {
-    throw new Error('Azərbaycan dilində səs üçün Render-də AZURE_SPEECH_KEY və AZURE_SPEECH_REGION əlavə et.');
-  }
+  // Microsoft Edge online TTS: API key və Azure hesabı tələb etmir.
+  // Dilə görə uyğun səs seçilir; naməlum dillərdə Azərbaycan səsi ehtiyat seçimdir.
+  const hasArabic = /[\u0600-\u06FF]/.test(clean);
+  const hasCyrillic = /[\u0400-\u04FF]/.test(clean);
+  const asciiRatio = (clean.match(/[\x00-\x7F]/g) || []).length / Math.max(clean.length, 1);
+  let lang = 'az-AZ';
+  if (hasArabic) lang = 'ar-SA';
+  else if (hasCyrillic) lang = 'ru-RU';
+  else if (asciiRatio > 0.92) lang = 'en-US';
 
-  const opus = await new Promise((resolve, reject) => {
-    const proc = spawn(ffmpegPath, [
-      '-hide_banner', '-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0',
-      '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000', '-f', 'ogg', 'pipe:1'
-    ]);
-    const chunks = []; let err = '';
-    proc.stdout.on('data', chunk => chunks.push(chunk));
-    proc.stderr.on('data', chunk => { err += chunk.toString(); });
-    proc.on('error', reject);
-    proc.on('close', code => code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`Audio çevirmə xətası: ${err.slice(0,250)}`)));
-    proc.stdin.end(audioBuffer);
-  });
-  return { audio: opus, reason: '' };
+  const voices = {
+    'az-AZ': voiceGender === 'female' ? 'az-AZ-BanuNeural' : 'az-AZ-BabekNeural',
+    'en-US': voiceGender === 'female' ? 'en-US-AriaNeural' : 'en-US-GuyNeural',
+    'ru-RU': voiceGender === 'female' ? 'ru-RU-SvetlanaNeural' : 'ru-RU-DmitryNeural',
+    'ar-SA': voiceGender === 'female' ? 'ar-SA-ZariyahNeural' : 'ar-SA-HamedNeural'
+  };
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-tts-'));
+  const mp3Path = path.join(tempDir, 'reply.mp3');
+  try {
+    const tts = new EdgeTTS({
+      voice: voices[lang],
+      lang,
+      outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
+      timeout: 30000
+    });
+    await tts.ttsPromise(clean, mp3Path);
+    const mp3 = await fs.promises.readFile(mp3Path);
+    if (!mp3.length) throw new Error('TTS xidməti boş audio qaytardı.');
+
+    const opus = await new Promise((resolve, reject) => {
+      const proc = spawn(ffmpegPath, [
+        '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+        '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000', '-f', 'ogg', 'pipe:1'
+      ]);
+      const chunks = []; let err = '';
+      proc.stdout.on('data', chunk => chunks.push(chunk));
+      proc.stderr.on('data', chunk => { err += chunk.toString(); });
+      proc.on('error', reject);
+      proc.on('close', code => code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`Audio çevirmə xətası: ${err.slice(0,250)}`)));
+      proc.stdin.end(mp3);
+    });
+    if (!opus.length) throw new Error('Audio OGG formatına çevrilmədi.');
+    return { audio: opus, reason: '' };
+  } catch (error) {
+    throw new Error(`Səs yaratmaq alınmadı: ${error.message}`);
+  } finally {
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
+  }
 }
 
 async function analyzeImageBuffers(buffers, mimeTypes, question='Bu media faylını təsvir et və istifadəçinin sualına cavab ver.') {
@@ -307,6 +315,102 @@ async function analyzeIncomingMedia(msg, kind, question) {
   } finally { fs.rmSync(tempDir, { recursive:true, force:true }); }
 }
 
+
+function imageMime(buffer) {
+  if (buffer?.length >= 8 && buffer.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return 'image/png';
+  if (buffer?.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
+  if (buffer?.length >= 12 && buffer.toString('ascii',0,4) === 'RIFF' && buffer.toString('ascii',8,12) === 'WEBP') return 'image/webp';
+  return 'image/jpeg';
+}
+function wantsImageGeneration(text) {
+  return /(?:\blogo\b|\bloqo\b|logotip|şəkil\s+(?:yarat|düzəlt|hazırla)|sekil\s+(?:yarat|duzelt|hazirla)|dizayn\s+(?:et|hazırla|yarat)|poster|banner|illustrasiya|generate\s+(?:an?\s+)?image|create\s+(?:an?\s+)?image|make\s+(?:a\s+)?logo|create\s+(?:a\s+)?logo|создай\s+логотип|сделай\s+логотип)/iu.test(String(text || ''));
+}
+function wantsImageEdit(text) {
+  return /(?:redakt|dəyiş|deyis|yenilə|yenile|düzəlt|duzelt|loqo|logo|rəng|reng|fon|background|remove|replace|edit|change|retouch|crop|add\s+text|yazı\s+əlavə|yazi\s+elave|убери|измени|редакт)/iu.test(String(text || ''));
+}
+const HORDE_API = 'https://aihorde.net/api/v2';
+const HORDE_HEADERS = {
+  'Content-Type': 'application/json',
+  apikey: '0000000000', // AI Horde anonymous access; no user API key required.
+  'Client-Agent': 'WhatsAppAI:10.1:Render'
+};
+const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function hordeJson(url, options = {}) {
+  const response = await fetch(url, {
+    ...options,
+    headers: { ...HORDE_HEADERS, ...(options.headers || {}) },
+    signal: AbortSignal.timeout(30000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = data?.message || data?.error || data?.errors?.[0]?.message;
+    throw new Error(detail || `Pulsuz şəkil xidməti xətası: ${response.status}`);
+  }
+  return data;
+}
+
+async function runHordeImageJob(prompt, sourceBuffer = null) {
+  const body = {
+    prompt: String(prompt || '').slice(0, 1800),
+    params: {
+      width: 768,
+      height: 768,
+      steps: 30,
+      cfg_scale: 7.5,
+      sampler_name: 'k_euler_a',
+      n: 1,
+      ...(sourceBuffer ? { denoising_strength: 0.55 } : {})
+    },
+    nsfw: false,
+    censor_nsfw: true,
+    shared: true,
+    r2: true,
+    replacement_filter: true,
+    ...(sourceBuffer ? {
+      source_image: sourceBuffer.toString('base64'),
+      source_processing: 'img2img'
+    } : {})
+  };
+  const submitted = await hordeJson(`${HORDE_API}/generate/async`, {
+    method: 'POST', body: JSON.stringify(body)
+  });
+  if (!submitted.id) throw new Error(submitted.message || 'Şəkil növbəsinə sorğu göndərilmədi.');
+
+  const deadline = Date.now() + 6 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await wait(5000);
+    const check = await hordeJson(`${HORDE_API}/generate/check/${encodeURIComponent(submitted.id)}`, { method: 'GET' });
+    if (check.faulted) throw new Error('Şəkil yaradılması uğursuz oldu. Başqa təsvirlə yenidən yoxla.');
+    if (!check.done) continue;
+
+    const result = await hordeJson(`${HORDE_API}/generate/status/${encodeURIComponent(submitted.id)}`, { method: 'GET' });
+    const generation = result.generations?.find(item => item?.img);
+    if (!generation?.img) throw new Error('Şəkil xidməti hazır nəticə qaytarmadı.');
+    const imageValue = generation.img;
+    if (/^https?:\/\//i.test(imageValue)) {
+      const imageResponse = await fetch(imageValue, { signal: AbortSignal.timeout(60000) });
+      if (!imageResponse.ok) throw new Error('Hazır şəkli endirmək alınmadı.');
+      return Buffer.from(await imageResponse.arrayBuffer());
+    }
+    return Buffer.from(String(imageValue).replace(/^data:image\/[^;]+;base64,/, ''), 'base64');
+  }
+  throw new Error('Pulsuz şəkil növbəsi çox uzandı. Bir neçə dəqiqə sonra yenidən cəhd et.');
+}
+
+async function generateLogoOrImage(userPrompt) {
+  const prompt = `High quality professional graphic design, polished composition, crisp edges, refined lighting, excellent visual balance, detailed and clean. ${String(userPrompt || '').slice(0, 1200)}. If this is a logo, create a centered, memorable brand mark on a simple uncluttered background. Include exact wording only if the user supplied it. No mockup, no watermark. Safe, non-explicit content only.`;
+  return runHordeImageJob(prompt);
+}
+
+async function editIncomingImage(msg, editPrompt) {
+  const source = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
+  if (!source?.length) throw new Error('Redaktə ediləcək şəkil endirilə bilmədi.');
+  if (source.length > 12 * 1024 * 1024) throw new Error('Şəkil 12 MB limitini keçir.');
+  const prompt = `Carefully edit this existing image according to the user's instruction: ${String(editPrompt || 'Improve the image professionally').slice(0, 1000)}. Preserve the main subject and all details not requested to change. Produce a polished, clean result. Safe, non-explicit content only.`;
+  return runHordeImageJob(prompt, source);
+}
+
 async function handleIncoming(msg) {
   const key = msg.key || {};
   const remoteJid = key.remoteJid;
@@ -327,7 +431,23 @@ async function handleIncoming(msg) {
   const isVideo = Boolean(content.videoMessage);
   const sender = remoteJid.split('@')[0];
 
-  if (isImage || isVideo) {
+  if (isImage && text && wantsImageEdit(text)) {
+    if (!aiEnabled) return;
+    try {
+      addMessage({ direction: 'in', sender, text: `🖼️ Şəkil redaktəsi: ${text}`, status: 'received' });
+      await sock.sendPresenceUpdate('composing', remoteJid);
+      const edited = await editIncomingImage(msg, text);
+      await sock.sendMessage(remoteJid, { image: edited, mimetype: imageMime(edited), caption: 'Şəkil redaktə edildi.' });
+      await sock.sendPresenceUpdate('paused', remoteJid);
+      addMessage({ direction: 'out', sender, text: 'Redaktə edilmiş şəkil göndərildi.', status: 'sent' });
+    } catch (editError) {
+      lastError = editError.message;
+      addMessage({ direction: 'system', sender, text: `Şəkil redaktə olunmadı: ${lastError}`, status: 'error' });
+      try { await sock.sendMessage(remoteJid, { text: `Şəkil redaktə edilə bilmədi: ${lastError}` }); } catch {}
+      try { await sock.sendPresenceUpdate('paused', remoteJid); } catch {}
+    }
+    return;
+  } else if (isImage || isVideo) {
     try {
       const question = String(text || '').trim();
       const summary = await analyzeIncomingMedia(msg, isImage ? 'image' : 'video', question);
@@ -353,6 +473,22 @@ async function handleIncoming(msg) {
     addMessage({ direction: 'in', sender, text, status: 'received' });
   }
   if (!aiEnabled) return;
+
+  if (!isImage && !isVideo && !isAudio && wantsImageGeneration(text)) {
+    try {
+      await sock.sendPresenceUpdate('composing', remoteJid);
+      const generatedImage = await generateLogoOrImage(text);
+      await sock.sendMessage(remoteJid, { image: generatedImage, mimetype: imageMime(generatedImage), caption: 'Hazırladığım dizayn budur. İstəsən, dəyişikliklərini yaz.' });
+      await sock.sendPresenceUpdate('paused', remoteJid);
+      addMessage({ direction: 'out', sender, text: 'Yeni loqo/şəkil yaradıldı və göndərildi.', status: 'sent' });
+    } catch (imageError) {
+      lastError = imageError.message;
+      addMessage({ direction: 'system', sender, text: `Şəkil yaradılmadı: ${lastError}`, status: 'error' });
+      try { await sock.sendMessage(remoteJid, { text: `Şəkil yaratmaq alınmadı: ${lastError}` }); } catch {}
+      try { await sock.sendPresenceUpdate('paused', remoteJid); } catch {}
+    }
+    return;
+  }
 
   try {
     await sock.sendPresenceUpdate('composing', remoteJid);

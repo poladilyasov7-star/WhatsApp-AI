@@ -16,6 +16,7 @@
     "express": "^4.21.2",
     "pino": "^9.6.0",
     "qrcode": "^1.5.4",
-    "ffmpeg-static": "^5.2.0"
+    "ffmpeg-static": "^5.2.0",
+    "node-edge-tts": "^1.2.12"
   }
 }
