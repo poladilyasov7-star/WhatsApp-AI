@@ -136,6 +136,8 @@ function getStatus() {
     hasGroqKey: Boolean(process.env.GROQ_API_KEY),
     voiceEnabled,
     voiceGender,
+    azureSpeechConfigured: Boolean(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION),
+    visionConfigured: Boolean(process.env.GROQ_API_KEY),
     speechToText: Boolean(process.env.GROQ_API_KEY),
     model: GROQ_MODEL,
     qrAvailable: Boolean(qrDataUrl),
@@ -153,7 +155,8 @@ async function askGroq(userText, sender) {
 - If a typo has multiple plausible meanings and the answer depends on which meaning is intended, ask one short clarification question in the user's language instead of guessing confidently.
 - Remember the conversation history included below. Resolve short follow-ups such as “what about that?”, “why?”, “do it”, and references to earlier topics using the history.
 - Treat the newest user message as the main request. Do not repeat old answers unnecessarily. Do not invent personal facts or claim to remember information that is not in the supplied conversation history.
-- Be natural, helpful, respectful and concise. Never pretend to be a human.`;
+- Be natural, helpful, respectful and concise. Never pretend to be a human.
+- If asked for explicit sexual or adult content, do not generate it; reply briefly and respectfully that you cannot help with explicit content.`;
   const messagesForModel = [
     { role: 'system', content: `${systemPrompt}${languageAndUnderstandingRules}\nYou are replying to a WhatsApp message. Sender identifier: ${sender}.` },
     ...history,
@@ -213,51 +216,95 @@ async function transcribeAudio(msg) {
 }
 
 async function makeWhatsAppVoice(text) {
-  if (!process.env.GROQ_API_KEY) throw new Error('GROQ_API_KEY təyin edilməyib.');
-  const clean = String(text || '').replace(/https?:\/\/\S+/g, 'link').slice(0, 190);
+  const clean = String(text || '').replace(/https?:\/\/\S+/g, 'link').slice(0, 900);
   if (!clean) throw new Error('Səs yaratmaq üçün mətn boşdur.');
 
-  // Groq Orpheus currently supports English and Saudi Arabic only.
-  const hasArabic = /[\u0600-\u06FF]/.test(clean);
-  const hasAzeriOrTurkish = /[əğıışçöüƏĞİIŞÇÖÜ]/i.test(clean) || /\b(salam|necəsən|necesen|necə|mən|sən|yaxşı|tesekkur|teşekkür|merhaba|nasılsın|nasilsin|xahiş|zəhmət|sağol|sagol)\b/i.test(clean);
-  const looksEnglish = !hasAzeriOrTurkish;
-  if (!hasArabic && !looksEnglish) {
-    return { audio: null, reason: 'Groq TTS Azərbaycan və türk dillərində səs yaratmır; mətn cavabı göndərildi.' };
+  // Azure Speech supports Azerbaijani neural voices. Configure the key and region
+  // in Render; never place credentials in the repository.
+  let audioBuffer;
+  if (process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION) {
+    const hasArabic = /[\u0600-\u06FF]/.test(clean);
+    const likelyEnglish = /^[\x00-\x7F]+$/.test(clean);
+    const locale = hasArabic ? 'ar-SA' : (likelyEnglish ? 'en-US' : 'az-AZ');
+    const voice = locale === 'az-AZ'
+      ? (voiceGender === 'female' ? 'az-AZ-BanuNeural' : 'az-AZ-BabekNeural')
+      : locale === 'ar-SA'
+        ? (voiceGender === 'female' ? 'ar-SA-ZariyahNeural' : 'ar-SA-HamedNeural')
+        : (voiceGender === 'female' ? 'en-US-JennyNeural' : 'en-US-GuyNeural');
+    const xmlEscape = value => value.replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[ch]));
+    const ssml = `<speak version="1.0" xml:lang="${locale}"><voice name="${voice}">${xmlEscape(clean)}</voice></speak>`;
+    const region = process.env.AZURE_SPEECH_REGION;
+    const response = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+      method: 'POST',
+      headers: {
+        'Ocp-Apim-Subscription-Key': process.env.AZURE_SPEECH_KEY,
+        'Content-Type': 'application/ssml+xml',
+        'X-Microsoft-OutputFormat': 'riff-24khz-16bit-mono-pcm'
+      },
+      body: ssml
+    });
+    if (!response.ok) throw new Error(`Azure Speech TTS xətası (${response.status}): ${(await response.text().catch(() => '')).slice(0,250)}`);
+    audioBuffer = Buffer.from(await response.arrayBuffer());
+  } else {
+    throw new Error('Azərbaycan dilində səs üçün Render-də AZURE_SPEECH_KEY və AZURE_SPEECH_REGION əlavə et.');
   }
 
-  const model = hasArabic ? 'canopylabs/orpheus-arabic-saudi' : 'canopylabs/orpheus-v1-english';
-  const voice = hasArabic
-    ? (voiceGender === 'female' ? 'noura' : 'fahad')
-    : (voiceGender === 'female' ? 'hannah' : 'daniel');
-  const response = await fetch('https://api.groq.com/openai/v1/audio/speech', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({ model, voice, input: clean, response_format: 'wav' })
-  });
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(`Groq TTS xətası (${response.status}): ${errText.slice(0, 300)}`);
-  }
-  const wav = Buffer.from(await response.arrayBuffer());
   const opus = await new Promise((resolve, reject) => {
     const proc = spawn(ffmpegPath, [
-      '-hide_banner', '-loglevel', 'error',
-      '-f', 'wav', '-i', 'pipe:0',
-      '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000',
-      '-f', 'ogg', 'pipe:1'
+      '-hide_banner', '-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0',
+      '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000', '-f', 'ogg', 'pipe:1'
     ]);
-    const chunks = [];
-    let err = '';
+    const chunks = []; let err = '';
     proc.stdout.on('data', chunk => chunks.push(chunk));
     proc.stderr.on('data', chunk => { err += chunk.toString(); });
     proc.on('error', reject);
-    proc.on('close', code => code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`Audio çevirmə xətası: ${err.slice(0, 250)}`)));
-    proc.stdin.end(wav);
+    proc.on('close', code => code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`Audio çevirmə xətası: ${err.slice(0,250)}`)));
+    proc.stdin.end(audioBuffer);
   });
   return { audio: opus, reason: '' };
+}
+
+async function analyzeImageBuffers(buffers, mimeTypes, question='Bu media faylını təsvir et və istifadəçinin sualına cavab ver.') {
+  if (!process.env.GROQ_API_KEY) throw new Error('Media analizi üçün GROQ_API_KEY lazımdır.');
+  const content = [{ type: 'text', text: `${question}\nAzərbaycan dilində cavab ver. Yalnız görünən faktları de; qeyri-müəyyən detalları uydurma.` }];
+  for (let i=0; i<Math.min(buffers.length,3); i++) {
+    const mime = mimeTypes[i] || 'image/jpeg';
+    content.push({ type: 'image_url', image_url: { url: `data:${mime};base64,${buffers[i].toString('base64')}` } });
+  }
+  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'qwen/qwen3.8-27b', messages: [{ role:'user', content }], temperature:0.2, max_tokens:650 })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error?.message || `Şəkil analizi xətası: ${response.status}`);
+  const answer = data?.choices?.[0]?.message?.content?.trim();
+  if (!answer) throw new Error('Vision modeli boş cavab qaytardı.');
+  return answer;
+}
+
+async function analyzeIncomingMedia(msg, kind, question) {
+  const media = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
+  if (!media?.length) throw new Error('Media faylı endirilə bilmədi.');
+  if (media.length > 18 * 1024 * 1024) throw new Error('Media faylı 18 MB limitini keçir.');
+  if (kind === 'image') {
+    const mime = msg.message?.imageMessage?.mimetype || 'image/jpeg';
+    return analyzeImageBuffers([media], [mime], question || 'Şəkildə nə var? Yazıları da oxu, mümkün olduqda izah et.');
+  }
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-video-'));
+  const videoPath = path.join(tempDir, 'input-video');
+  try {
+    fs.writeFileSync(videoPath, media);
+    await new Promise((resolve, reject) => {
+      const proc = spawn(ffmpegPath, ['-hide_banner','-loglevel','error','-i',videoPath,'-vf','fps=1/8,scale=768:-1','-frames:v','3',path.join(tempDir,'frame-%02d.jpg')]);
+      let err=''; proc.stderr.on('data',d=>err+=d.toString()); proc.on('error',reject);
+      proc.on('close',code=>code===0?resolve():reject(new Error(`Video kadrları çıxarıla bilmədi: ${err.slice(0,220)}`)));
+    });
+    const names = fs.readdirSync(tempDir).filter(n=>/^frame-\d+\.jpg$/.test(n)).sort().slice(0,3);
+    if (!names.length) throw new Error('Videodan analiz üçün kadr alınmadı.');
+    const frames = names.map(n=>fs.readFileSync(path.join(tempDir,n)));
+    return analyzeImageBuffers(frames, frames.map(()=> 'image/jpeg'), question || 'Bu videonun əsas səhnələrini ardıcıllıqla təsvir et. Yalnız seçilmiş kadrlara əsaslan.');
+  } finally { fs.rmSync(tempDir, { recursive:true, force:true }); }
 }
 
 async function handleIncoming(msg) {
@@ -276,9 +323,22 @@ async function handleIncoming(msg) {
     content.imageMessage?.caption ||
     content.videoMessage?.caption;
   const isAudio = Boolean(content.audioMessage || content.pttMessage);
+  const isImage = Boolean(content.imageMessage);
+  const isVideo = Boolean(content.videoMessage);
   const sender = remoteJid.split('@')[0];
 
-  if (isAudio) {
+  if (isImage || isVideo) {
+    try {
+      const question = String(text || '').trim();
+      const summary = await analyzeIncomingMedia(msg, isImage ? 'image' : 'video', question);
+      text = `${isImage ? 'İstifadəçi şəkil göndərdi' : 'İstifadəçi video göndərdi'}. Media analizi: ${summary}${question ? `\nİstifadəçinin qeydi/sualı: ${question}` : ''}`;
+      addMessage({ direction: 'in', sender, text: `${isImage ? '🖼️ Şəkil' : '🎞️ Video'}: ${summary}`, status: 'received' });
+    } catch (mediaError) {
+      lastError = mediaError.message;
+      addMessage({ direction: 'system', sender, text: `Media analiz olunmadı: ${lastError}`, status: 'error' });
+      return;
+    }
+  } else if (isAudio) {
     try {
       text = await transcribeAudio(msg);
       addMessage({ direction: 'in', sender, text: `🎤 Səsli mesaj: ${text}`, status: 'received' });

@@ -18,7 +18,7 @@
 <div class="toggle-row"><b>AI səsli cavab göndərsin</b><label class="switch"><input id="voiceToggle" type="checkbox"><span></span></label></div>
 <label class="field-label" for="voiceGender">AI səsinin tonu</label>
 <select id="voiceGender"><option value="male">Kişi səsi</option><option value="female">Qadın səsi</option></select>
-<p class="tiny">Qeyd: Groq TTS hazırda ingilis və Səudiyyə ərəb dili ilə məhduddur. Azərbaycan və türk dilində AI mətn cavabı göndərir. Səsli cavab üçün Groq istifadəsi hesabına görə ödənişli ola bilər.</p>
+<p class="tiny">Azərbaycan dilində səsli cavab üçün Render-də AZURE_SPEECH_KEY və AZURE_SPEECH_REGION əlavə et. Şəkil analizi Groq Vision ilə, video analizi isə videodan seçilən 3 kadr əsasında aparılır. Video səsi ayrıca transkripsiya edilmir.</p>
 </article>
 <article class="panel" id="settings"><div class="panel-head"><div><p class="eyebrow">FƏRDİLƏŞDİRMƏ</p><h3>AI təlimatı</h3></div></div><label class="field-label" for="prompt">Bot necə cavab verməlidir?</label><textarea id="prompt" rows="6" placeholder="Məsələn: Azərbaycan dilində, nəzakətli və qısa cavab ver..."></textarea><button class="primary full" id="savePrompt">Təlimatı yadda saxla</button></article></div></section>
 <section class="panel messages" id="messages"><div class="panel-head"><div><p class="eyebrow">SON FƏALİYYƏT</p><h3>Mesaj tarixçəsi</h3></div><button class="secondary" id="refreshMessages">Yenilə</button></div><div id="messageList" class="message-list"><p class="muted center">Hələ mesaj yoxdur.</p></div></section><footer>© 2026 WhatsApp AI <span>GitHub + Render deployment</span></footer></main></div><div class="toast" id="toast"></div><script src="/app.js"></script>

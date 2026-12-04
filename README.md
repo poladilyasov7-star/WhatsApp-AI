@@ -129,3 +129,11 @@ Start Command: `npm start`
 - Söhbət yaddaşı `DATA_DIR/conversations.json` faylında saxlanır. Render-də `/var/data` Persistent Disk qoşulubsa, deploy/restart zamanı qorunur.
 - Persistent Disk yoxdursa, tətbiq `/tmp` qovluğuna keçir; bu müvəqqəti yaddaşdır və server yenidən başladıqda silinə bilər. Həqiqi davamlı yaddaş üçün Render-də Persistent Disk və `DATA_DIR=/var/data` tələb olunur.
 - Söhbət mətnləri şəxsi məlumat ola bilər; server diskində saxlanılır. Bu faylı GitHub-a yükləməyin.
+
+
+## V8 media və səs funksiyaları
+
+- Azərbaycan dilində səsli cavab üçün Render Environment bölməsində `AZURE_SPEECH_KEY` və `AZURE_SPEECH_REGION` təyin edin. Açarı GitHub-a yükləməyin. Azure Speech Azərbaycan dili üçün `az-AZ-BabekNeural` (kişi) və `az-AZ-BanuNeural` (qadın) səslərini təqdim edir.
+- Şəkil analizi Groq Vision `qwen/qwen3.8-27b` modeli ilə aparılır.
+- Video analizi videodan maksimum 3 kadr götürür; video səsi bu versiyada analiz edilmir.
+- WhatsApp qrup zənginə qoşulma bu layihədə dəstəklənmir.
