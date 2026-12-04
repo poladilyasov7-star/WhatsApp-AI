@@ -23,6 +23,7 @@ const makeWASocket =
 const DisconnectReason = baileys.DisconnectReason;
 const fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion;
 const useMultiFileAuthState = baileys.useMultiFileAuthState;
+const normalizeMessageContent = baileys.normalizeMessageContent;
 
 if (typeof makeWASocket !== 'function') {
   throw new Error('Baileys socket factory tapılmadı. Paket versiyasını və ESM export-larını yoxlayın.');
@@ -323,7 +324,14 @@ function imageMime(buffer) {
   return 'image/jpeg';
 }
 function wantsImageGeneration(text) {
-  return /(?:\blogo\b|\bloqo\b|logotip|şəkil\s+(?:yarat|düzəlt|hazırla)|sekil\s+(?:yarat|duzelt|hazirla)|dizayn\s+(?:et|hazırla|yarat)|poster|banner|illustrasiya|generate\s+(?:an?\s+)?image|create\s+(?:an?\s+)?image|make\s+(?:a\s+)?logo|create\s+(?:a\s+)?logo|создай\s+логотип|сделай\s+логотип)/iu.test(String(text || ''));
+  // Normalize Azerbaijani text and avoid JS \b boundaries around non-ASCII letters.
+  const value = String(text || '').normalize('NFKC').toLocaleLowerCase('az').trim();
+  const logoMention = /loqo|logo|logotip|logotype|brand\s*mark|emblem|nişan|nishan/u.test(value);
+  const createIntent = /hazırla|hazirla|yarat|düzəlt|duzelt|çək|cek|düzəld|duzeld|hazır et|hazir et|generate|create|make|design|draw|создай|сделай|нарисуй/u.test(value);
+  const imageIntent = /şəkil|sekil|image|illustrasiya|illustration|poster|banner|dizayn/u.test(value);
+  return (logoMention && (createIntent || value.length < 45)) ||
+    (imageIntent && createIntent) ||
+    /создай\s+логотип|сделай\s+логотип|make\s+(?:a\s+)?logo|create\s+(?:a\s+)?logo/u.test(value);
 }
 function wantsImageEdit(text) {
   return /(?:redakt|dəyiş|deyis|yenilə|yenile|düzəlt|duzelt|loqo|logo|rəng|reng|fon|background|remove|replace|edit|change|retouch|crop|add\s+text|yazı\s+əlavə|yazi\s+elave|убери|измени|редакт)/iu.test(String(text || ''));
@@ -421,7 +429,8 @@ async function handleIncoming(msg) {
   seenMessageIds.add(id);
   if (seenMessageIds.size > 1000) seenMessageIds.clear();
 
-  const content = msg.message || {};
+  const rawContent = msg.message || {};
+  const content = (typeof normalizeMessageContent === 'function' && normalizeMessageContent(rawContent)) || rawContent;
   let text = content.conversation ||
     content.extendedTextMessage?.text ||
     content.imageMessage?.caption ||
@@ -475,6 +484,7 @@ async function handleIncoming(msg) {
   if (!aiEnabled) return;
 
   if (!isImage && !isVideo && !isAudio && wantsImageGeneration(text)) {
+    console.log(`[IMAGE] Logo/image request detected from ${sender}: ${String(text).slice(0, 180)}`);
     try {
       await sock.sendPresenceUpdate('composing', remoteJid);
       const generatedImage = await generateLogoOrImage(text);
