@@ -340,7 +340,7 @@ const HORDE_API = 'https://aihorde.net/api/v2';
 const HORDE_HEADERS = {
   'Content-Type': 'application/json',
   apikey: '0000000000', // AI Horde anonymous access; no user API key required.
-  'Client-Agent': 'WhatsAppAI:10.1:Render'
+  'Client-Agent': 'WhatsAppAI:10.3:Render'
 };
 const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -362,10 +362,11 @@ async function runHordeImageJob(prompt, sourceBuffer = null) {
   const body = {
     prompt: String(prompt || '').slice(0, 1800),
     params: {
-      width: 768,
-      height: 768,
-      steps: 30,
-      cfg_scale: 7.5,
+      // Keep anonymous jobs inside AI Horde's no-upfront-kudos work budget.
+      width: 512,
+      height: 512,
+      steps: 20,
+      cfg_scale: 6.5,
       sampler_name: 'k_euler_a',
       n: 1,
       ...(sourceBuffer ? { denoising_strength: 0.55 } : {})
@@ -380,9 +381,24 @@ async function runHordeImageJob(prompt, sourceBuffer = null) {
       source_processing: 'img2img'
     } : {})
   };
-  const submitted = await hordeJson(`${HORDE_API}/generate/async`, {
-    method: 'POST', body: JSON.stringify(body)
-  });
+  let submitted;
+  try {
+    submitted = await hordeJson(`${HORDE_API}/generate/async`, {
+      method: 'POST', body: JSON.stringify(body)
+    });
+  } catch (submitError) {
+    // If the public anonymous allowance tightens during heavy demand,
+    // retry once with a smaller first-order-equivalent workload.
+    if (!/kudos|upfront|work budget|sampler work/i.test(submitError.message || '')) throw submitError;
+    const fallbackBody = {
+      ...body,
+      params: { ...body.params, width: 448, height: 448, steps: 15, cfg_scale: 6.5 }
+    };
+    console.warn('[IMAGE] Anonymous allowance fallback: retrying at 448x448 / 15 steps');
+    submitted = await hordeJson(`${HORDE_API}/generate/async`, {
+      method: 'POST', body: JSON.stringify(fallbackBody)
+    });
+  }
   if (!submitted.id) throw new Error(submitted.message || 'Şəkil növbəsinə sorğu göndərilmədi.');
 
   const deadline = Date.now() + 6 * 60 * 1000;

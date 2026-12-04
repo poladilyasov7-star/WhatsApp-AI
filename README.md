@@ -139,7 +139,7 @@ Start Command: `npm start`
 - WhatsApp qrup zənginə qoşulma bu layihədə dəstəklənmir.
 
 
-## V10.1 — Pulsuz loqo yaratma və şəkil redaktəsi
+## V10.3 — Pulsuz loqo yaratma və şəkil redaktəsi
 
 - Şəkil yaratma və mövcud şəkli redaktə etmə AI Horde-un könüllü hesablama şəbəkəsi ilə işləyir.
 - Əlavə şəkil API açarı və Render Environment dəyişəni tələb olunmur.
@@ -150,3 +150,9 @@ Start Command: `npm start`
 - Şəkil sorğuları təhlükəsiz məzmun filtri ilə göndərilir. Groq açarı şəkil yaratmır; Groq yalnız söhbət və mövcud media analizində istifadə edilir.
 
 İstifadə: yeni loqo üçün mətn mesajı göndər; redaktə üçün şəkli və dəyişiklik göstərişini eyni WhatsApp mesajında caption kimi göndər. Render-də `POLLINATIONS_API_KEY`, `IMAGE_GEN_MODEL` və `IMAGE_EDIT_MODEL` artıq lazım deyil.
+
+
+## V10.3 — Anonim şəkil limiti düzəlişi
+- AI Horde sorğuları 512×512 və 20 addımla göndərilir ki, anonim istifadə üçün iş yükü azalsın.
+- Xidmət Kudos/upfront iş limiti xətası verərsə, sistem avtomatik 448×448 və 15 addımla bir dəfə yenidən cəhd edir.
+- Əlavə şəkil API açarı tələb olunmur; anonim növbə və xidmətin cari limitləri yenə də tətbiq olunur.
