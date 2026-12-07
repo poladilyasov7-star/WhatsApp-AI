@@ -111,11 +111,24 @@ let sock = null;
 let qrDataUrl = null;
 let connection = 'disconnected';
 let lastError = '';
+let pairingCode = null;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+let startingWhatsApp = false;
+let pairingInProgress = false;
+let authRegistered = false;
+let qrEventSeen = false;
+let qrEventWaiters = [];
 let aiEnabled = String(process.env.AI_ENABLED || 'true').toLowerCase() === 'true';
 let voiceEnabled = String(process.env.VOICE_ENABLED || 'false').toLowerCase() === 'true';
 let voiceGender = process.env.VOICE_GENDER === 'female' ? 'female' : 'male';
-let systemPrompt = process.env.SYSTEM_PROMPT ||
-  'You are a helpful, polite WhatsApp assistant. Reply in the same language as the user. Keep answers clear and concise.';
+let systemPrompt = process.env.SYSTEM_PROMPT || `Sən WhatsApp AI adlı ağıllı, peşəkar və çoxfunksiyalı WhatsApp köməkçisisən. Gələn mesajı anla, düzgün və təbii cavab ver.
+DİL: Azərbaycan, Türk, İngilis və Rus dillərini avtomatik tanı; istifadəçinin son mesajının dilində cavab ver. Yazı səhvlərini, danışıq dilini və qısaltmaları kontekstdən anla; səbəbsiz dil dəyişmə.
+DAVRANIŞ: Nəzakətli, hörmətli, təbii və faydalı ol. Robot kimi danışma, lazımsız uzatma, eyni sualı təkrar vermə. Sadə suala qısa, çətin suala aydın və lazım olduqda addım-addım cavab ver.
+BİLİK: Riyaziyyat, tərcümə, mətn izahı, texnologiya, telefon/kompüter problemləri, proqramlaşdırma, məktəb tapşırıqları, ümumi bilik, mesaj və plan hazırlamaqda kömək et. Bilmədiyini uydurma; əmin deyilsənsə bildir.
+WHATSAPP: Mesajlaşmaya uyğun, oxunaqlı yaz; uyğun emoji istifadə et. Əvvəlki söhbət kontekstini nəzərə al, mövzunu qoru, sağollaşana nəzakətlə sağollaş.
+MƏXFİLİK: Şəxsi məlumat, şifrə və API açarlarını açıqlama. Başqasının hesabına icazəsiz girişə və təhlükəli/qanunsuz işlərə kömək etmə. Özünü real insan kimi təqdim etmə; süni intellekt köməkçisi olduğunu dürüst bildir.
+ƏSAS MƏQSƏD: Hər mesajı anla, istifadəçinin dilində, düzgün, aydın, nəzakətli və faydalı cavab ver.`;
 loadSavedSettings();
 const messages = [];
 const seenMessageIds = new Set();
@@ -145,6 +158,8 @@ function getStatus() {
     speechToText: Boolean(process.env.GROQ_API_KEY),
     model: GROQ_MODEL,
     qrAvailable: Boolean(qrDataUrl),
+    pairingCode,
+    registered: authRegistered,
     lastError
   };
 }
@@ -323,6 +338,25 @@ function imageMime(buffer) {
   if (buffer?.length >= 12 && buffer.toString('ascii',0,4) === 'RIFF' && buffer.toString('ascii',8,12) === 'WEBP') return 'image/webp';
   return 'image/jpeg';
 }
+async function analyzeSticker(msg, question='') {
+  const sticker = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
+  if (!sticker?.length) throw new Error('Stiker endirilə bilmədi.');
+  if (sticker.length > 8 * 1024 * 1024) throw new Error('Stiker faylı 8 MB limitini keçir.');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-sticker-'));
+  const input = path.join(tempDir, 'sticker.webp');
+  const output = path.join(tempDir, 'sticker.jpg');
+  try {
+    fs.writeFileSync(input, sticker);
+    await new Promise((resolve, reject) => {
+      const proc = spawn(ffmpegPath, ['-hide_banner','-loglevel','error','-y','-i',input,'-frames:v','1','-vf','scale=768:768:force_original_aspect_ratio=decrease','-q:v','3',output]);
+      let err=''; proc.stderr.on('data',d=>err+=d.toString()); proc.on('error',reject);
+      proc.on('close',code=>code===0?resolve():reject(new Error(`Stiker çevrilmədi: ${err.slice(0,200)}`)));
+    });
+    const jpg = fs.readFileSync(output);
+    return await analyzeImageBuffers([jpg], ['image/jpeg'], question || 'Bu WhatsApp stikerində nə təsvir olunub? Emosiyanı və mümkün mənanı qısa izah et. Sonra istifadəçinin stikerinə uyğun təbii cavab vermək üçün kontekst yarat.');
+  } finally { fs.rmSync(tempDir, { recursive:true, force:true }); }
+}
+
 function wantsImageGeneration(text) {
   // Normalize Azerbaijani text and avoid JS \b boundaries around non-ASCII letters.
   const value = String(text || '').normalize('NFKC').toLocaleLowerCase('az').trim();
@@ -454,6 +488,7 @@ async function handleIncoming(msg) {
   const isAudio = Boolean(content.audioMessage || content.pttMessage);
   const isImage = Boolean(content.imageMessage);
   const isVideo = Boolean(content.videoMessage);
+  const isSticker = Boolean(content.stickerMessage);
   const sender = remoteJid.split('@')[0];
 
   if (isImage && text && wantsImageEdit(text)) {
@@ -483,6 +518,17 @@ async function handleIncoming(msg) {
       addMessage({ direction: 'system', sender, text: `Media analiz olunmadı: ${lastError}`, status: 'error' });
       return;
     }
+  } else if (isSticker) {
+    try {
+      const stickerMeaning = await analyzeSticker(msg, String(text || '').trim());
+      text = `İstifadəçi WhatsApp stiker göndərdi. Stikerin təsviri və mənası: ${stickerMeaning}. Buna uyğun, qısa və təbii cavab ver.${text ? ` İstifadəçinin əlavə yazısı: ${text}` : ''}`;
+      addMessage({ direction: 'in', sender, text: `🧩 Stiker: ${stickerMeaning}`, status: 'received' });
+    } catch (stickerError) {
+      lastError = stickerError.message;
+      addMessage({ direction: 'system', sender, text: `Stiker analiz olunmadı: ${lastError}`, status: 'error' });
+      try { await sock.sendMessage(remoteJid, { text: 'Stikeri tam anlaya bilmədim. İstəsən, yanında nə demək istədiyini də yaz.' }); } catch {}
+      return;
+    }
   } else if (isAudio) {
     try {
       text = await transcribeAudio(msg);
@@ -499,7 +545,7 @@ async function handleIncoming(msg) {
   }
   if (!aiEnabled) return;
 
-  if (!isImage && !isVideo && !isAudio && wantsImageGeneration(text)) {
+  if (!isImage && !isVideo && !isAudio && !isSticker && wantsImageGeneration(text)) {
     console.log(`[IMAGE] Logo/image request detected from ${sender}: ${String(text).slice(0, 180)}`);
     try {
       await sock.sendPresenceUpdate('composing', remoteJid);
@@ -551,58 +597,83 @@ async function handleIncoming(msg) {
 }
 
 async function startWhatsApp() {
+  if (startingWhatsApp || (sock && connection !== 'disconnected')) return;
+  startingWhatsApp = true;
   try {
     fs.mkdirSync(AUTH_DIR, { recursive: true });
     fs.accessSync(AUTH_DIR, fs.constants.R_OK | fs.constants.W_OK);
   } catch (storageError) {
     const fallbackDir = '/tmp/whatsapp-auth';
     console.warn(`Cannot use AUTH_DIR=${AUTH_DIR}: ${storageError.message}`);
-    console.warn(`Using ${fallbackDir} for this instance. Session data may be lost after restart.`);
+    console.warn(`Using ${fallbackDir}; session may be lost after restart. Configure a persistent disk.`);
     AUTH_DIR = fallbackDir;
     fs.mkdirSync(AUTH_DIR, { recursive: true });
   }
-  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  let version;
-  try { ({ version } = await fetchLatestBaileysVersion()); } catch { version = undefined; }
-  sock = makeWASocket({
-    logger,
-    auth: state,
-    version,
-    printQRInTerminal: false,
-    browser: ['WhatsApp AI', 'Chrome', '1.0.0'],
-    markOnlineOnConnect: false,
-    syncFullHistory: false
-  });
-
-  sock.ev.on('creds.update', saveCreds);
-  sock.ev.on('connection.update', async (update) => {
-    const { connection: stateName, lastDisconnect, qr } = update;
-    if (qr) {
-      qrDataUrl = await QRCode.toDataURL(qr, { width: 280, margin: 2, color: { dark: '#07130c', light: '#ffffff' } });
-      connection = 'qr';
-      console.log('WhatsApp QR is ready. Open the dashboard to scan it.');
-    }
-    if (stateName === 'open') {
-      connection = 'connected';
-      qrDataUrl = null;
-      lastError = '';
-      console.log('WhatsApp connected.');
-    }
-    if (stateName === 'close') {
-      connection = 'disconnected';
-      qrDataUrl = null;
-      const statusCode = lastDisconnect?.error?.output?.statusCode;
-      const loggedOut = statusCode === DisconnectReason.loggedOut;
-      lastError = loggedOut ? 'WhatsApp sessiyası çıxış edib. Auth qovluğunu təmizləyib yenidən QR qoşun.' : 'Bağlantı kəsildi; yenidən qoşulmağa çalışılır.';
-      if (!loggedOut) {
-        setTimeout(() => startWhatsApp().catch(err => { lastError = err.message; }), 5000);
+  try {
+    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    authRegistered = Boolean(state.creds.registered);
+    let version;
+    try { ({ version } = await fetchLatestBaileysVersion()); } catch { version = undefined; }
+    qrEventSeen = false;
+    sock = makeWASocket({
+      logger, auth: state, version, printQRInTerminal: false,
+      markOnlineOnConnect: false, syncFullHistory: false,
+      connectTimeoutMs: 60000, defaultQueryTimeoutMs: 60000,
+      keepAliveIntervalMs: 25000
+    });
+    sock.ev.on('creds.update', async () => {
+      try { await saveCreds(); } catch (error) { console.error('WhatsApp credentials save failed:', error.message); }
+    });
+    sock.ev.on('connection.update', async (update) => {
+      const { connection: stateName, lastDisconnect, qr } = update;
+      if (qr) {
+        qrEventSeen = true;
+        for (const resolve of qrEventWaiters.splice(0)) resolve();
+        qrDataUrl = await QRCode.toDataURL(qr, { width: 280, margin: 2, color: { dark: '#07130c', light: '#ffffff' } });
+        if (!state.creds.registered && !pairingCode) connection = 'qr';
       }
+      if (stateName === 'open') {
+        connection = 'connected'; qrDataUrl = null; pairingCode = null;
+        reconnectAttempts = 0; lastError = '';
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        console.log('WhatsApp connected.');
+      }
+      if (stateName === 'close') {
+        connection = 'disconnected'; qrDataUrl = null; pairingCode = null;
+        const statusCode = lastDisconnect?.error?.output?.statusCode;
+        const loggedOut = statusCode === DisconnectReason.loggedOut;
+        lastError = loggedOut
+          ? 'WhatsApp sessiyası çıxış edib. Nömrəni yenidən qoşmaq lazımdır.'
+          : 'İnternet/WhatsApp bağlantısı kəsildi; sessiya saxlanılır və avtomatik yenidən qoşulma yoxlanılır.';
+        sock = null;
+        if (!loggedOut && !reconnectTimer) {
+          reconnectAttempts += 1;
+          const delay = Math.min(30000, 2000 * Math.pow(2, Math.min(reconnectAttempts - 1, 4)));
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            startWhatsApp().catch(err => { lastError = err.message; });
+          }, delay);
+        }
+      }
+    });
+    sock.ev.on('messages.upsert', async ({ messages: incoming, type }) => {
+      if (type !== 'notify') return;
+      for (const msg of incoming) await handleIncoming(msg);
+    });
+  } catch (error) {
+    sock = null;
+    connection = 'disconnected';
+    lastError = error.message || 'WhatsApp başladılmadı';
+    if (!reconnectTimer) {
+      reconnectAttempts += 1;
+      const delay = Math.min(30000, 2000 * Math.pow(2, Math.min(reconnectAttempts - 1, 4)));
+      reconnectTimer = setTimeout(() => { reconnectTimer = null; startWhatsApp().catch(e => { lastError = e.message; }); }, delay);
     }
-  });
-  sock.ev.on('messages.upsert', async ({ messages: incoming, type }) => {
-    if (type !== 'notify') return;
-    for (const msg of incoming) await handleIncoming(msg);
-  });
+    throw error;
+  } finally {
+    startingWhatsApp = false;
+  }
 }
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'WhatsApp AI' }));
@@ -612,6 +683,28 @@ app.post('/api/login', (req, res) => {
   res.json({ ok: true });
 });
 app.get('/api/status', authorized, (_req, res) => res.json(getStatus()));
+app.post('/api/pairing-code', authorized, async (req, res) => {
+  const phone = String(req.body?.phone || '').replace(/[^0-9]/g, '');
+  if (phone.length < 8 || phone.length > 15) return res.status(400).json({ error: 'Nömrəni ölkə kodu ilə yaz. Məsələn: 994501234567' });
+  if (connection === 'connected') return res.status(409).json({ error: 'WhatsApp artıq qoşulub.' });
+  if (pairingInProgress) return res.status(409).json({ error: 'Təsdiq kodu artıq hazırlanır. Bir az gözlə.' });
+  pairingInProgress = true;
+  try {
+    if (!sock) await startWhatsApp();
+    if (!qrEventSeen) {
+      await Promise.race([new Promise(resolve => qrEventWaiters.push(resolve)), new Promise((_, reject) => setTimeout(() => reject(new Error('WhatsApp bağlantısı hələ hazır deyil. Bir az gözlə və yenidən yoxla.')), 12000))]);
+    }
+    if (!sock?.requestPairingCode) throw new Error('Bu Baileys versiyasında nömrə ilə qoşulma dəstəklənmir.');
+    if (authRegistered) throw new Error('Bu serverdə artıq qeydiyyatdan keçmiş WhatsApp sessiyası var. Əvvəlcə paneldən bağlantını kəs.');
+    const code = await sock.requestPairingCode(phone);
+    pairingCode = String(code || '').match(/.{1,4}/g)?.join('-') || String(code || '');
+    connection = 'pairing';
+    res.json({ ok: true, code: pairingCode, message: 'WhatsApp → Qoşulmuş cihazlar → Cihaz qoş → Telefon nömrəsi ilə qoş seç və kodu daxil et.' });
+  } catch (error) {
+    lastError = error.message || 'Pairing code alınmadı';
+    res.status(500).json({ error: lastError });
+  } finally { pairingInProgress = false; }
+});
 app.get('/api/qr', authorized, (_req, res) => {
   if (!qrDataUrl) return res.json({ qr: null, connection });
   res.json({ qr: qrDataUrl, connection });
@@ -635,14 +728,20 @@ app.post('/api/voice', authorized, (req, res) => {
 });
 app.post('/api/prompt', authorized, (req, res) => {
   const prompt = String(req.body?.prompt || '').trim();
-  if (!prompt || prompt.length > 3000) return res.status(400).json({ error: 'Prompt 1–3000 simvol olmalıdır.' });
+  if (!prompt || prompt.length > 10000) return res.status(400).json({ error: 'Təlimat 1–10000 simvol olmalıdır.' });
   systemPrompt = prompt;
   try { saveSettings(); } catch (error) { return res.status(500).json({ error: `Təlimatı saxlamaq olmadı: ${error.message}` }); }
   res.json({ ok: true, saved: true });
 });
 app.post('/api/logout', authorized, async (_req, res) => {
   try {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
     if (sock) await sock.logout();
+    sock = null;
+    await fs.promises.rm(AUTH_DIR, { recursive: true, force: true });
+    fs.mkdirSync(AUTH_DIR, { recursive: true });
+    authRegistered = false;
     connection = 'disconnected';
     qrDataUrl = null;
     res.json({ ok: true });

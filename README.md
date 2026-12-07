@@ -156,3 +156,17 @@ Start Command: `npm start`
 - AI Horde sorğuları 512×512 və 20 addımla göndərilir ki, anonim istifadə üçün iş yükü azalsın.
 - Xidmət Kudos/upfront iş limiti xətası verərsə, sistem avtomatik 448×448 və 15 addımla bir dəfə yenidən cəhd edir.
 - Əlavə şəkil API açarı tələb olunmur; anonim növbə və xidmətin cari limitləri yenə də tətbiq olunur.
+
+
+## V10.4 — Telefon nömrəsi ilə qoşulma, avtomatik bərpa və stiker analizi
+
+- Dashboard-da QR əvəzinə əsas üsul kimi telefon nömrəsi ilə WhatsApp Pairing Code almaq mümkündür. Nömrəni ölkə kodu ilə yaz (məsələn, Azərbaycan üçün `994...`). WhatsApp → Qoşulmuş cihazlar → Cihaz qoş → Telefon nömrəsi ilə qoş bölməsinə daxil olub kodu yaz. QR kod alternativ olaraq saxlanılıb.
+- Bağlantı kəsiləndə sessiya faylları silinmir. Server artan fasilələrlə avtomatik yenidən qoşulmağa çalışır; əvvəlki sessiya `AUTH_DIR` daimi diskdədirsə yenidən pairing tələb olunmamalıdır.
+- Gələn WhatsApp stikerləri WebP-dən şəkilə çevrilir, Groq Vision ilə məzmunu/emosiyası analiz edilir və AI həmin kontekstə uyğun mətn cavabı yaradır.
+- İstifadəçinin verdiyi əsas davranış təlimatı standart sistem prompt-u kimi əlavə edilib; dashboard-dan dəyişib yadda saxlamaq mümkündür.
+
+### Davamlı bağlantı üçün Render
+
+`render.yaml` Starter plan və `/var/data` persistent disk nümunəsini saxlayır. Render-də disk mount path `/var/data`, `AUTH_DIR=/var/data/whatsapp-auth`, `DATA_DIR=/var/data` olmalıdır. Disk qoşulmayıbsa və ya yazıla bilmirsə server `/tmp`-ə keçir və sessiya restartdan sonra itə bilər.
+
+**24/7 və internet barədə:** WhatsApp mesajlarını qəbul/göndərmək üçün həm telefon hesabının, həm də serverin internetə çıxışı olmalıdır. İnternet tam kəsiləndə mesaj ötürülməsi mümkün deyil; internet qayıdanda server avtomatik yenidən qoşulmağa çalışır. Render planı, texniki fasilələr və WhatsApp-ın öz məhdudiyyətləri səbəbindən 100% fasiləsiz işləmə zəmanəti yoxdur. Bu layihə Baileys qeyri-rəsmi WhatsApp Web bağlantısından istifadə edir; rəsmi WhatsApp Business Cloud API daha uyğun istehsal inteqrasiyasıdır, amma pairing-code/QR üsulu deyil.
